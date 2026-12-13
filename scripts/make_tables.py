@@ -293,4 +293,5 @@ def main():
     save("t10_judge_agreement", ja, "API judge (paper, phi4-fp16 mixed) vs gemma3:27b local on the same 2862 answers, per question")
 
 
-main()
+if __name__ == "__main__":  # importable by make_tables_rev2.py
+    main()
