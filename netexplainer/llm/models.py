@@ -49,6 +49,8 @@ MODELS: dict[str, ModelSpec] = {
         _ollama("gpt-oss-20b", "gpt-oss:20b", 32000),
         _ollama("aya-expanse-8b", "aya-expanse:8b", 8192, context="small"),
         _ollama("deepseek-r1-8b", "deepseek-r1:8b", 32000),
+        _ollama("deepseek-r1-14b", "deepseek-r1:14b", 16384, reasoning=True),
+        _ollama("deepseek-r1-32b", "deepseek-r1:32b", 16384, reasoning=True),
         _ollama("cogito-8b", "cogito:8b", 32000, reasoning=True),
     ]
 }
