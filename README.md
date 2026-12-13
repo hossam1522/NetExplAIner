@@ -162,7 +162,7 @@ Each question is retried up to `--max-attempts` (default 10) times until the pip
 
 ### Archived results
 
-The judged result files behind the paper (one `results.jsonl` per cell, plus the trace-subset lists and the generated tables) are archived on Zenodo: [10.5281/zenodo.25154052](https://doi.org/10.5281/zenodo.25154052). Phi4 and Llama2 are not run with tools: Ollama does not support native tool calling for them (HTTP 400), so those cells are not valid results.
+The judged result files behind the paper (one `results.jsonl` per cell, plus the trace-subset lists and the generated tables) are archived on Zenodo: [10.5281/zenodo.25163284](https://doi.org/10.5281/zenodo.25163284). Phi4 and Llama2 are not run with tools: Ollama does not support native tool calling for them (HTTP 400), so those cells are not valid results.
 
 ## Analysis
 
