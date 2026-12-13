@@ -157,6 +157,10 @@ Each question is retried up to `--max-attempts` (default 10) times until the pip
 | `llm_calls`, `tokens_in`, `tokens_out`, `latency_s`, `tool_calls`, `tool_calls_blocked` | usage of the last attempt (tokens as reported by the backend; `tool_calls_blocked` = calls refused in `declared` mode) |
 | `seed`, `generation_params` | generation parameters actually sent (`null` = backend default) |
 
+### Archived results
+
+The judged result files behind the paper (one `results.jsonl` per cell, plus the trace-subset lists and the generated tables) are archived on Zenodo: [10.5281/zenodo.25154052](https://doi.org/10.5281/zenodo.25154052). Phi4 and Llama2 are not run with tools: Ollama does not support native tool calling for them (HTTP 400), so those cells are not valid results.
+
 ## Analysis
 
 ```bash
