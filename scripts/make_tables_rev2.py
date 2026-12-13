@@ -9,6 +9,11 @@ trace-bootstrap CI. Only cells with a ``.done`` marker and the expected number
 of items are used; the a|b halves of react_s160 / reason_s160 are concatenated.
 Cells still running (PENDING) are reported as missing, so the script can simply
 be re-run when they arrive.
+
+Qwen2.5-32B: the main cells are the 32k re-runs (main_s160_c32k: direct, CoT,
+decomp, decomp+tools) plus decomp+declared (main_s160, already 32k), as in the
+paper; the first 8k cells (main_s160) are kept only as labelled sensitivity rows
+(``qwen_ctx`` = "8k").
 """
 
 import csv
@@ -150,8 +155,12 @@ def main():
     ext160, ext80 = load("ext_s160"), load("ext_s80")
     qwen32, ext80_32 = load("main_s160_c32k"), load("ext_s80_c32k")
     t0, t0s = load("temp0"), load("temp0_s160")
-    s160 = [r for r in main318 if r["file"] in S160] + qwen
+    # Qwen main = 32k cells (+ declared, run at 32k); qwen (main_s160) = 8k sensitivity
+    qwenM = qwen32 + [r for r in qwen if r["condition"] == "decomp+declared"]
+    s160 = [r for r in main318 if r["file"] in S160] + qwenM
     s160 += derive_mixed(s160)
+    s160_8 = [r for r in main318 if r["file"] in S160] + qwen
+    s160_8 += derive_mixed(s160_8)
     all318 = main318 + derive_mixed(main318)
     have = {(r["model"], r["condition"]) for r in main318 + qwen}
 
@@ -200,14 +209,16 @@ def main():
     save("t11_react_mcnemar", holm(rows),
          "ReAct vs each strategy (s160): exact McNemar paired, Holm over the table; diff pp with trace-bootstrap CI")
     rows = []
-    for b in ("direct", "cot", "decomp", "decomp+tools"):
-        for tr, lab in ((S160, "all160"), (FIT, f"fit8k({len(FIT)})"), (big, f"big({len(big)})")):
-            rows.append(pair_row({"model": "qwen2.5-32b", "condition": "react+tools",
-                                  "baseline": b, "traces": lab},
-                                 outcomes(react, "qwen2.5-32b", "react+tools", tr),
-                                 outcomes(base, "qwen2.5-32b", b, tr)))
+    for ctxl, bb in (("32k", base), ("8k", s160_8)):
+        for b in ("direct", "cot", "decomp", "decomp+tools"):
+            for tr, lab in ((S160, "all160"), (FIT, f"fit8k({len(FIT)})"), (big, f"big({len(big)})")):
+                rows.append(pair_row({"model": "qwen2.5-32b", "condition": "react+tools",
+                                      "baseline": f"{b}@{ctxl}", "traces": lab},
+                                     outcomes(react, "qwen2.5-32b", "react+tools", tr),
+                                     outcomes(bb, "qwen2.5-32b", b, tr)))
     save("t11_react_qwen_ctx_sensitivity", holm(rows),
-         "Qwen2.5 ReAct (32k ctx) vs cells run with an 8k window: all traces / traces that fit in 8k / the rest")
+         "Qwen2.5 ReAct (32k ctx) vs the 32k cells (main) and the first 8k cells (sensitivity): all traces / "
+         "traces that fit in 8k / the rest (Holm over the table)")
 
     def react_extra(rs):
         n = len(rs)
@@ -265,12 +276,14 @@ def main():
                           "baseline": "qwen2.5-32b:react+tools"},
                          outcomes(rbase, "deepseek-r1-32b", "direct"),
                          outcomes(react, q, "react+tools")))
-    sens = [pair_row({"model": m, "condition": "direct", "baseline": f"{q}:{b}",
+    q8 = [r for r in s160_8 if r["model"] == q and r["condition"] in ("direct", "cot")]
+    sens = [pair_row({"model": m, "condition": "direct", "baseline": f"{q}:{b}@8k",
                       "traces": f"fit8k({len(FIT)})"},
-                     outcomes(rbase + react, m, "direct", FIT), outcomes(rbase + react, q, b, FIT))
+                     outcomes(rbase, m, "direct", FIT), outcomes(q8 + react, q, b, FIT))
             for m in ("deepseek-r1-14b", "deepseek-r1-32b") for b in ("direct", "cot", "react+tools")]
     save("t12_reasoning_vs_qwen_fit8k", holm(sens),
-         "R1 direct vs Qwen2.5-32B on the 145 traces that fit in Qwen's 8k window (Holm over the table)")
+         "Sensitivity: R1 direct vs the first Qwen2.5-32B 8k cells on the 145 traces that fit in 8k "
+         "(Holm over the table; the main R1 table uses Qwen at 32k)")
     save("t12_reasoning_mcnemar", holm(rows),
          "R1 comparisons (s160): exact McNemar paired, Holm over the table (cross-model rows paired on the same items)")
 
@@ -324,27 +337,40 @@ def main():
             if c != "decomp":
                 rows.append(pair_row({"model": m, "condition": c, "baseline": "decomp"},
                                      outcomes(recs, m, c), none))
-    save("t13_tools_usage", use, "Tool ablation cells (updated Table 10): accuracy and tool invocations")
+    for c in ("decomp", "decomp+tools"):  # Qwen 8k cells: sensitivity only
+        rs = [r for r in s160_8 if r["model"] == q and r["condition"] == c]
+        use.append({"model": q, "condition": f"{c} (8k, sensitivity)", "n": len(rs),
+                    "accuracy": round(100 * sum(r["correct"] is True for r in rs) / len(rs), 2),
+                    "tool_calls_total": sum(r.get("tool_calls") or 0 for r in rs),
+                    "items_with_call": sum(1 for r in rs if (r.get("tool_calls") or 0) > 0),
+                    "blocked_total": sum(r.get("tool_calls_blocked") or 0 for r in rs),
+                    "num_ctx": (rs[0].get("generation_params") or {}).get("num_ctx")})
+    save("t13_tools_usage", use, "Tool ablation cells (updated Table 10): accuracy and tool invocations "
+         "(Qwen2.5 main rows = 32k; 8k rows = sensitivity)")
     save("t13_tools_vs_decomp", holm(rows),
-         "Tool ablation: McNemar vs decomposition without tools (Holm over the table)")
+         "Tool ablation: McNemar vs decomposition without tools (Holm over the table; Qwen2.5 at 32k)")
     rows = []
-    for tr, lab in ((S160, "all160"), (FIT, f"fit8k({len(FIT)})")):
-        for c in ("decomp+declared", "decomp+tools"):
-            rows.append(pair_row({"model": q, "condition": c, "baseline": "decomp", "traces": lab},
-                                 outcomes(s160, q, c, tr), outcomes(s160, q, "decomp", tr)))
-        rows.append(pair_row({"model": q, "condition": "decomp+declared", "baseline": "decomp+tools",
-                              "traces": lab}, outcomes(s160, q, "decomp+declared", tr),
-                             outcomes(s160, q, "decomp+tools", tr)))
-        for c in ("decomp+declared", "mixed+declared"):
-            rows.append(pair_row({"model": q, "condition": c, "baseline": "direct", "traces": lab},
-                                 outcomes(s160, q, c, tr), outcomes(s160, q, "direct", tr)))
+    for ctxl, data, trs in (("32k", s160, ((S160, "all160"),)),
+                            ("8k", s160_8, ((S160, "all160"), (FIT, f"fit8k({len(FIT)})")))):
+        for tr, lab in trs:
+            lab = f"{lab}|none,tools@{ctxl}"
+            for c in ("decomp+declared", "decomp+tools"):
+                rows.append(pair_row({"model": q, "condition": c, "baseline": "decomp", "traces": lab},
+                                     outcomes(data, q, c, tr), outcomes(data, q, "decomp", tr)))
+            rows.append(pair_row({"model": q, "condition": "decomp+declared", "baseline": "decomp+tools",
+                                  "traces": lab}, outcomes(data, q, "decomp+declared", tr),
+                                 outcomes(data, q, "decomp+tools", tr)))
+            for c in ("decomp+declared", "mixed+declared"):
+                rows.append(pair_row({"model": q, "condition": c, "baseline": "direct", "traces": lab},
+                                     outcomes(data, q, c, tr), outcomes(data, q, "direct", tr)))
     save("t13_tools_qwen_declared", holm(rows),
-         "Qwen2.5 declared (32k ctx) vs none/tools (8k ctx): all traces and traces that fit in 8k (Holm over the table)")
+         "Qwen2.5 declared (32k) vs none/tools at 32k (main) and at 8k (sensitivity; all traces and traces "
+         "that fit in 8k). Holm over the table")
 
     # ---------------- 14 temperature (updated Table 11)
     def tag(recs, t):
         return [{**r, "condition": f"{r['condition']}@T{t}"} for r in recs]
-    s_main = [r for r in main318 if r["file"] in S160] + qwen
+    s_main = [r for r in main318 if r["file"] in S160] + qwenM
     rows = []
     for m, c, hot, cold, label in (("cogito-8b", "decomp", main318, t0, "318"),
                                    ("phi4-q4", "direct", s_main, t0s, "160"),
@@ -359,17 +385,18 @@ def main():
                               "baseline": f"{c}@T0.8"},
                              outcomes(cold, m, c), outcomes(hot, m, c)))
     rows = holm(rows)
-    sens = [pair_row({"traces": f"fit8k({len(FIT)})", "model": q, "condition": f"{c}@T0",
-                      "baseline": f"{c}@T0.8"}, outcomes(t0s, q, c, FIT), outcomes(s_main, q, c, FIT))
-            for c in ("direct", "decomp")]
+    sens = [pair_row({"traces": lab, "model": q, "condition": f"{c}@T0",
+                      "baseline": f"{c}@T0.8(8k)"}, outcomes(t0s, q, c, tr), outcomes(qwen, q, c, tr))
+            for tr, lab in ((S160, "160"), (FIT, f"fit8k({len(FIT)})")) for c in ("direct", "decomp")]
     sens += [pair_row({"traces": "160", "model": q, "condition": "decomp@T0",
                        "baseline": "direct@T0"}, outcomes(t0s, q, "decomp"), outcomes(t0s, q, "direct"))]
     sens += [pair_row({"traces": "160", "model": "llama2-7b", "condition": "decomp@T0",
                        "baseline": "direct@T0"}, outcomes(t0s, "llama2-7b", "decomp"),
                       outcomes(t0s, "llama2-7b", "direct"))]
     save("t14_temperature", rows + [{**r, "p_holm": None} for r in pct([x for x in sens if x])],
-         "Temperature 0 vs 0.8 on the same items (updated Table 11): exact McNemar, p_holm over the first 9 rows; "
-         "last rows: Qwen sensitivity (traces fitting 8k) and decomp vs direct at T0 (unadjusted)")
+         "Temperature 0 vs 0.8 on the same items (updated Table 11; Qwen2.5 at 32k for both temperatures): "
+         "exact McNemar, p_holm over the first 9 rows; last rows (unadjusted): Qwen T0 (32k) vs the first T0.8 "
+         "cells at 8k (sensitivity) and decomp vs direct at T0")
 
     # ---------------- 15 Tables 6/7 updated (existing cells only)
     t6c = ("direct", "cot", "decomp", "decomp+tools", "decomp+declared", "mixed", "mixed+tools",
@@ -465,8 +492,8 @@ def main():
 
     # ---------------- 17 efficiency (updated Table 12: new rows)
     new = [r for r in main318 if r["model"] == "llama2-7b" and r["condition"] in ("direct", "cot")]
-    new += [r for r in qwen if r["condition"] in ("direct", "decomp", "decomp+declared")]
-    d318 = {r["model"]: r for r in cost_rows([r for r in main318 + qwen + reason
+    new += [r for r in qwenM if r["condition"] in ("direct", "decomp", "decomp+declared")]
+    d318 = {r["model"]: r for r in cost_rows([r for r in main318 + qwenM + reason
                                               if r["condition"] == "direct"])}
     d160 = {r["model"]: r for r in cost_rows([r for r in s160 + reason
                                               if r["condition"] == "direct"])}
