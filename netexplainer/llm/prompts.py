@@ -32,6 +32,15 @@ AGGREGATION = """DO NOT GIVE FUNCTIONS OR CODE, ONLY THE ANSWER.
         {context}
         Use these to synthesize an answer to the question: {question}"""
 
+# Variant of g for ``decomp_trace`` (not in the paper): same text as
+# AGGREGATION, but g also receives the trace, a = g(q, {(q_i, a_i)}, trace).
+AGGREGATION_TRACE = """DO NOT GIVE FUNCTIONS OR CODE, ONLY THE ANSWER.
+        Here is a set of Q+A pairs:
+        {context}
+        Use these and the following network trace to synthesize an answer to the question: {question}
+        Trace:
+        {traces}"""
+
 # Chain-of-thought baseline (not part of the original paper experiments):
 # zero-shot CoT (Kojima et al.): the direct question plus "Let's think step by
 # step", in a single call and WITHOUT any expert decomposition.

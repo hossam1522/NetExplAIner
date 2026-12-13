@@ -46,7 +46,10 @@ def rejudge(
             for attempt in range(1, max_attempts + 1):
                 try:
                     subq = None
-                    if record.get("decomposed"):
+                    if (
+                        record.get("decomposed")
+                        and record.get("subquestions_source") != "reference"
+                    ):
                         subq = judge.evaluate_subquestions(
                             record["question"],
                             record["subquestions"],

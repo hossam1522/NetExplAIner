@@ -272,6 +272,26 @@ def test_run_experiment_writes_jsonl_and_resumes(experiment):
     assert len(completed_keys(e.cfg.output)) == 2 * len(QUESTIONS)
 
 
+def test_run_experiment_decomp_variants(experiment):
+    e = experiment
+    e.cfg.strategies, e.cfg.tools = ["decomp_oracle", "decomp_trace"], ["none"]
+    run_experiment(e.cfg, e.judge, chat_model_factory=e.factory, sleep=lambda s: None)
+    records = list(read_jsonl(e.cfg.output))
+    oracle = [r for r in records if r["strategy"] == "decomp_oracle"]
+    trace = [r for r in records if r["strategy"] == "decomp_trace"]
+    assert len(oracle) == len(trace) == len(QUESTIONS)
+    for r in oracle:
+        assert r["condition"] == "decomp_oracle" and r["decomposed"]
+        assert r["subquestions"] == r["reference_subquestions"] == ["ref sub"]
+        assert r["subquestions_source"] == "reference"
+        assert r["subq_similarity_raw"] is None  # not judged against itself
+        assert r["llm_calls"] == 2  # 1 answer + g
+    for r in trace:
+        assert r["subquestions"] == ["sub 1", "sub 2"]
+        assert r["subquestions_source"] == "generated"
+        assert r["subq_similarity"] == 80.0
+
+
 # --- cli --------------------------------------------------------------------
 
 

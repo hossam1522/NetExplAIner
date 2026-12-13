@@ -6,6 +6,15 @@ Decomposition pipeline (``decomp``)::
 
 where ``g`` (:meth:`Pipeline.aggregate`, prompt ``AGGREGATION``) synthesizes
 the final answer from the question and the (q_i, a_i) pairs only.
+
+Variants (not in the paper) answering the critique that a blind ``g`` is a
+straw man:
+
+* ``decomp_trace``: same self-generated decomposition, but ``g`` also sees the
+  trace (prompt ``AGGREGATION_TRACE``).
+* ``decomp_oracle``: the expert reference sub-questions (``subquestions`` in
+  questions.yaml) replace the generated ones; answered with the trace and
+  aggregated by the original blind ``g``.
 """
 
 import logging
@@ -21,7 +30,17 @@ from netexplainer.llm.client import LLMClient
 
 logger = logging.getLogger(__name__)
 
-STRATEGIES = ("direct", "cot", "decomp", "decomp_tools", "mixed", "react")
+STRATEGIES = (
+    "direct",
+    "cot",
+    "decomp",
+    "decomp_tools",
+    "decomp_trace",
+    "decomp_oracle",
+    "mixed",
+    "react",
+)
+DECOMP_STRATEGIES = ("decomp", "decomp_tools", "decomp_trace", "decomp_oracle")
 # Questions answered directly by the ``mixed`` strategy (1-based indexes in
 # questions.yaml): the simple retrieval questions Q1, Q2 and Q4 of the paper.
 DEFAULT_MIXED_DIRECT = (1, 2, 4)
@@ -38,6 +57,8 @@ class PipelineResult:
     subquestions: list[str] = field(default_factory=list)
     intermediate_answers: list[str] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)  # ReAct Thought/Action/Observation
+    # "generated" (by the model) or "reference" (expert, decomp_oracle)
+    subquestions_source: str | None = None
 
 
 def uses_decomposition(
@@ -48,7 +69,7 @@ def uses_decomposition(
     """Whether ``strategy`` decomposes the question at 1-based ``question_index``."""
     if strategy == "mixed":
         return question_index not in set(direct_questions)
-    return strategy in ("decomp", "decomp_tools")
+    return strategy in DECOMP_STRATEGIES
 
 
 class Pipeline:
@@ -101,24 +122,47 @@ class Pipeline:
         logger.debug(f"Model: {self.model}, Question: {question}, Answer: {answer}")
         return answer
 
-    def aggregate(self, question: str, subquestions: list, answers: list) -> str:
-        """Aggregation function g(q, {(q_i, a_i)}) -> final answer."""
+    def aggregate(
+        self, question: str, subquestions: list, answers: list, trace: bool = False
+    ) -> str:
+        """Aggregation function g(q, {(q_i, a_i)}) -> final answer.
+
+        With ``trace=True`` g also receives the trace (``AGGREGATION_TRACE``).
+        """
         self._pause()
-        final_answer = self._call(
-            prompts.AGGREGATION,
-            context=prompts.format_qa_pairs(subquestions, answers),
-            question=question,
-        )
+        context = prompts.format_qa_pairs(subquestions, answers)
+        if trace:
+            final_answer = self._call(
+                prompts.AGGREGATION_TRACE,
+                context=context,
+                question=question,
+                traces=self.trace,
+            )
+        else:
+            final_answer = self._call(
+                prompts.AGGREGATION, context=context, question=question
+            )
         logger.debug(
             f"Model: {self.model}, Question: {question}, Final answer: {final_answer}"
         )
         return final_answer
 
-    def run_decomposed(self, question: str) -> PipelineResult:
-        subquestions = self.decompose(question)
+    def run_decomposed(
+        self,
+        question: str,
+        subquestions: list[str] | None = None,
+        aggregate_with_trace: bool = False,
+    ) -> PipelineResult:
+        """Decompose (or use the given ``subquestions``), answer, aggregate."""
+        source = "generated" if subquestions is None else "reference"
+        if subquestions is None:
+            subquestions = self.decompose(question)
+        subquestions = list(subquestions)
         answers = [self.answer(sq) for sq in subquestions]
-        final = self.aggregate(question, subquestions, answers)
-        return PipelineResult(final, True, subquestions, answers)
+        final = self.aggregate(question, subquestions, answers, aggregate_with_trace)
+        return PipelineResult(
+            final, True, subquestions, answers, subquestions_source=source
+        )
 
     def _tool_observation(self, text: str) -> str:
         """Run the Action of a ReAct step (calculator) and return the observation."""
@@ -171,18 +215,27 @@ class Pipeline:
         question: str,
         question_index: int,
         direct_questions: Iterable[int] = DEFAULT_MIXED_DIRECT,
+        reference_subquestions: list[str] | None = None,
     ) -> PipelineResult:
         """Answer ``question`` (1-based ``question_index``) with ``strategy``.
 
         ``decomp_tools`` behaves as ``decomp``: tools are enabled in the client.
         ``direct`` is the question as is (prompt ANSWER); ``cot`` is the same
         question with zero-shot "Let's think step by step" (prompt COT), in a
-        single call; ``react`` runs :meth:`run_react`.
+        single call; ``react`` runs :meth:`run_react`. ``decomp_trace``
+        aggregates with the trace; ``decomp_oracle`` uses
+        ``reference_subquestions`` (required) instead of generating them.
         """
         if strategy not in STRATEGIES:
             raise ValueError(f"Unknown strategy {strategy!r}, expected {STRATEGIES}")
         if strategy == "react":
             return self.run_react(question)
+        if strategy == "decomp_oracle":
+            if not reference_subquestions:
+                raise ValueError(f"No reference sub-questions for {question!r}")
+            return self.run_decomposed(question, subquestions=reference_subquestions)
+        if strategy == "decomp_trace":
+            return self.run_decomposed(question, aggregate_with_trace=True)
         if uses_decomposition(strategy, question_index, direct_questions):
             return self.run_decomposed(question)
         if strategy == "cot":

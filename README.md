@@ -33,6 +33,8 @@ All prompts live in `netexplainer/llm/prompts.py`; a test checks that the ones u
 | `direct` | answer `q` directly over the trace (no decomposition) |
 | `decomp` | full decomposition: steps 1-3 for every question |
 | `decomp_tools` | `decomp` with the calculator tool (same as `decomp --tools`) |
+| `decomp_trace` | `decomp` whose aggregator g also receives the trace (prompt `AGGREGATION_TRACE`; new, not in the paper) |
+| `decomp_oracle` | expert reference sub-questions (`subquestions` in questions.yaml) instead of generated ones, answered with the trace and aggregated by the original blind g (new); `subquestions_source` = `reference`, no sub-question similarity is judged |
 | `mixed` | decomposition gated per question: questions in `--direct-questions` (default `1,2,4`: total packets, unique communicators, total bytes) are answered directly, the rest are decomposed. Best configuration of the paper |
 | `cot` | zero-shot chain of thought (new, not in the paper): the same question plus "Let's think step by step", ONE call, no expert decomposition (prompt `COT`) |
 | `react` | ReAct baseline (new): Thought / Action / Observation loop over the full trace, text-based (`Action: calculator[expr]`), at most `--react-max-steps` calls (default 8; if none gives a `Final Answer` one last call forces it). Every call, token and tool call is recorded; the steps go to `react_steps` |
@@ -147,7 +149,8 @@ Each question is retried up to `--max-attempts` (default 10) times until the pip
 | `strategy`, `tools`, `condition` | strategy, calculator on/off, and `strategy[+tools]` |
 | `file`, `question_index`, `question` | trace and question (1-based index in `questions.yaml`) |
 | `decomposed` | whether the question was decomposed |
-| `subquestions`, `intermediate_answers` | generated `q_i` and their answers `a_i` |
+| `subquestions`, `intermediate_answers` | `q_i` and their answers `a_i` |
+| `subquestions_source` | `generated` (by the model) or `reference` (`decomp_oracle`); `null` if not decomposed |
 | `final_answer`, `ground_truth`, `reference_subquestions` | final answer `a`, scapy ground truth, reference sub-questions |
 | `judge_model`, `judge_raw`, `verdict`, `correct` | judge output, normalized `YES`/`NO`/`PROBLEM`, `true`/`false`/`null` |
 | `subq_similarity_raw`, `subq_similarity` | judge similarity of the sub-questions (0-100, `null` if not decomposed) |

@@ -113,7 +113,13 @@ def _evaluate_question(
         client.reset_usage()
         result, subq_raw, judge_raw = None, None, None
         try:
-            result = pipeline.run(strategy, question, idx, cfg.direct_questions)
+            result = pipeline.run(
+                strategy,
+                question,
+                idx,
+                cfg.direct_questions,
+                reference_subquestions=dataset.questions_subquestions[question],
+            )
         except Exception as e:
             logger.error(
                 f"Error processing question {question} in file {Path(dataset.processed_file).name}: {e}"
@@ -122,7 +128,8 @@ def _evaluate_question(
             sleep(cfg.error_delay)
             continue
         ok = True
-        if result.decomposed:
+        # oracle sub-questions ARE the reference: no similarity to judge
+        if result.decomposed and result.subquestions_source != "reference":
             try:
                 subq_raw = judge.evaluate_subquestions(
                     question,
@@ -147,6 +154,7 @@ def _evaluate_question(
     return {
         "decomposed": result.decomposed if result else None,
         "subquestions": result.subquestions if result else None,
+        "subquestions_source": result.subquestions_source if result else None,
         "intermediate_answers": result.intermediate_answers if result else None,
         "react_steps": result.steps if result and result.steps else None,
         "final_answer": result.final_answer if result else None,

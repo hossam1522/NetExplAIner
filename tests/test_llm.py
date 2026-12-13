@@ -191,6 +191,65 @@ def test_decomposition_pipeline(fake_chat_model):
     assert "TRACE" not in agg and "Question 1: 1. sub a\nAnswer 1: partial" in agg
 
 
+def test_decomposition_prompts_unchanged(fake_chat_model):
+    """decomp/direct/cot keep sending exactly the paper prompts."""
+    pipeline, model = _pipeline(fake_chat_model)
+    pipeline.run("decomp", "Q?", 1)
+    expected = [
+        prompts.DECOMPOSITION.format(question="Q?"),
+        prompts.ANSWER.format(question="1. sub a", traces="TRACE"),
+        prompts.ANSWER.format(question="2. sub b", traces="TRACE"),
+        prompts.AGGREGATION.format(
+            context="Question 1: 1. sub a\nAnswer 1: partial\n\n"
+            "Question 2: 2. sub b\nAnswer 2: partial",
+            question="Q?",
+        ),
+    ]
+    assert [c[0].content for c in model.calls] == expected
+    for strategy, template in (("direct", prompts.ANSWER), ("cot", prompts.COT)):
+        pipeline, model = _pipeline(fake_chat_model)
+        pipeline.run(strategy, "Q?", 1)
+        assert [c[0].content for c in model.calls] == [
+            template.format(question="Q?", traces="TRACE")
+        ]
+
+
+def test_decomp_trace_aggregator_sees_trace(fake_chat_model):
+    pipeline, model = _pipeline(fake_chat_model)
+    result = pipeline.run("decomp_trace", "Q?", 1)
+    assert result.decomposed and result.subquestions_source == "generated"
+    assert result.subquestions == ["1. sub a", "2. sub b"]
+    assert result.final_answer == "final" and len(model.calls) == 4
+    assert model.calls[0][0].content == prompts.DECOMPOSITION.format(question="Q?")
+    agg = model.calls[3][0].content
+    assert agg == prompts.AGGREGATION_TRACE.format(
+        context="Question 1: 1. sub a\nAnswer 1: partial\n\n"
+        "Question 2: 2. sub b\nAnswer 2: partial",
+        question="Q?",
+        traces="TRACE",
+    )
+    assert agg.endswith("Trace:\n        TRACE")
+
+
+def test_decomp_oracle_uses_reference_subquestions(fake_chat_model):
+    pipeline, model = _pipeline(fake_chat_model)
+    refs = ["ref a?", "ref b?", "ref c?"]
+    result = pipeline.run("decomp_oracle", "Q?", 1, reference_subquestions=refs)
+    assert result.decomposed and result.subquestions_source == "reference"
+    assert result.subquestions == refs
+    assert result.intermediate_answers == ["partial"] * 3
+    assert len(model.calls) == 4  # no decomposition call
+    assert all("sub-questions" not in c[0].content for c in model.calls)
+    assert model.calls[0][0].content == prompts.ANSWER.format(
+        question="ref a?", traces="TRACE"
+    )
+    agg = model.calls[3][0].content
+    assert "TRACE" not in agg and agg.startswith("DO NOT GIVE")
+    assert "Question 3: ref c?\nAnswer 3: partial" in agg
+    with pytest.raises(ValueError):
+        pipeline.run("decomp_oracle", "Q?", 1)
+
+
 @pytest.mark.parametrize(
     "strategy,index,decomposed",
     [
@@ -199,6 +258,7 @@ def test_decomposition_pipeline(fake_chat_model):
         ("mixed", 3, True),
         ("decomp", 1, True),
         ("decomp_tools", 1, True),
+        ("decomp_trace", 1, True),
         ("cot", 1, False),
     ],
 )
